@@ -11,11 +11,10 @@ DELETE FROM ai_playerbot_texts_chance
 WHERE name = 'calc_item_breakdown';
 
 INSERT INTO `ai_playerbot_texts`
-(`id`, `name`, `text`, `say_type`, `reply_type`,
+(`name`, `text`, `say_type`, `reply_type`,
  `text_loc1`, `text_loc2`, `text_loc3`, `text_loc4`,
  `text_loc5`, `text_loc6`, `text_loc7`, `text_loc8`)
 VALUES (
-1929,
 'calc_item_breakdown',
 'Breakdown: weighted sum %sum, multipliers x%mult',
 0, 0,
