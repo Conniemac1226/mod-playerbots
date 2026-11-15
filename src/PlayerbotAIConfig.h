@@ -120,6 +120,7 @@ public:
     bool AutoSaveMana;
     uint32 SaveManaThreshold;
     AutoPartyBuffMode AutoGreaterBlessings;
+    uint32 BlessingRefreshThresholdSeconds;
     AutoPartyBuffMode AutoPartyBuffs;
     bool TellWhenMissingBuffReagents;
     uint32 MissingBuffReagentMessageCooldown;
@@ -164,7 +165,9 @@ public:
     float RandomBotMinLevelChance, RandomBotMaxLevelChance;
     float RandomBotRpgChance;
     uint32 MinRandomBots, MaxRandomBots;
+    uint32 RandomBotCountMode;
     uint32 RandomBotUpdateInterval, RandomBotCountChangeMinInterval, RandomBotCountChangeMaxInterval;
+    uint32 RandomBotCountMinTime, RandomBotCountMaxTime;
     uint32 MinRandomBotInWorldTime, MaxRandomBotInWorldTime;
     uint32 MinRandomBotRandomizeTime, MaxRandomBotRandomizeTime;
     uint32 MinRandomBotChangeStrategyTime, MaxRandomBotChangeStrategyTime;
