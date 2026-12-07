@@ -5,10 +5,9 @@
  */
 
 #include "KaraChessHelpers.h"
-#include "KaraHelpers.h"
-#include "Playerbots.h"
 #include "InstanceScript.h"
 #include "PathGenerator.h"
+#include "Playerbots.h"
 #include <cmath>
 #include <unordered_set>
 
@@ -48,6 +47,20 @@ namespace KarazhanHelpers
         static bool IsFreshCache(uint32 nowMs, uint32 stampMs, uint32 ttlMs)
         {
             return stampMs != 0 && (nowMs - stampMs) <= ttlMs;
+        }
+
+        static bool IsChessPositionSafe(float x, float y, std::vector<Unit*> const& hazards, float hazardRadius)
+        {
+            for (Unit* hazard : hazards)
+            {
+                if (!hazard)
+                    continue;
+
+                if (hazard->GetDistance2d(x, y) < hazardRadius)
+                    return false;
+            }
+
+            return true;
         }
 
         static void CollectNearbyChessData(PlayerbotAI* botAI, Player* bot, ChessNearbyCache& cache, size_t& scannedCount)
@@ -612,7 +625,7 @@ namespace KarazhanHelpers
         return triggers;
     }
 
-    bool IsStraightPathSafe(const Position& start, const Position& target, const std::vector<Unit*>& hazards,
+    bool IsStraightPathSafe(Position const& start, Position const& target, std::vector<Unit*> const& hazards,
                             float hazardRadius, float stepSize)
     {
         float sx = start.GetPositionX();
@@ -643,7 +656,7 @@ namespace KarazhanHelpers
 
     bool TryFindSafePositionWithSafePath(
         Player* bot, float originX, float originY, float originZ, float centerX, float centerY, float centerZ,
-        const std::vector<Unit*>& hazards, float safeDistance, float stepSize, uint8 numAngles,
+        std::vector<Unit*> const& hazards, float safeDistance, float stepSize, uint8 numAngles,
         float maxSampleDist, bool requireSafePath, float& bestDestX, float& bestDestY, float& bestDestZ)
     {
         float bestMoveDist = std::numeric_limits<float>::max();
@@ -665,7 +678,7 @@ namespace KarazhanHelpers
                                                                     destX, destY, destZ, true))
                     continue;
 
-                if (!KaraHelpers::IsSafePosition(destX, destY, hazards, safeDistance))
+                if (!IsChessPositionSafe(destX, destY, hazards, safeDistance))
                     continue;
 
                 if (requireSafePath)

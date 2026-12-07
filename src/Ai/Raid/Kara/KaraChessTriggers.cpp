@@ -10,6 +10,7 @@
 #include "KaraActions.h"
 #include "Playerbots.h"
 #include "EncounterHelpers.h"
+#include "SpellHistory.h"
 
 using namespace KarazhanHelpers;
 
@@ -113,7 +114,7 @@ bool KarazhanControlledChessPieceAbilityReadyTrigger::IsActive()
     for (uint8 i = 0; i < MAX_CREATURE_SPELLS; ++i)
     {
         uint32 spellId = piece->m_spells[i];
-        if (spellId && !piece->HasSpellCooldown(spellId))
+        if (spellId && !piece->GetSpellHistory()->HasCooldown(spellId))
             return true;
     }
 

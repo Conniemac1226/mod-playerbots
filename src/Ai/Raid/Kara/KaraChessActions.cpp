@@ -16,6 +16,7 @@
 #include "EncounterHelpers.h"
 #include "RtiTargetValue.h"
 #include "MotionMaster.h"
+#include "SpellHistory.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -402,13 +403,17 @@ namespace
             return false;
 
         // Server-side bot casts bypass the pet opcode path which normally records creature cooldowns.
-        piece->AddSpellCooldown(spellId, 0, 0);
+        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId);
+        if (!spellInfo)
+            return false;
+
+        piece->GetSpellHistory()->StartCooldown(spellInfo, 0);
         return true;
     }
 
     static bool CastChessSpell(Creature* piece, Unit* target, uint32 spellId)
     {
-        if (!piece || !target || !spellId || piece->HasSpellCooldown(spellId))
+        if (!piece || !target || !spellId || piece->GetSpellHistory()->HasCooldown(spellId))
             return false;
 
         return CompleteChessSpellCast(piece, spellId, piece->CastSpell(target, spellId, true));
@@ -416,7 +421,7 @@ namespace
 
     static bool CastOffensiveChessSpell(Creature* piece, Unit* target, uint32 spellId)
     {
-        if (!piece || !spellId || piece->HasSpellCooldown(spellId))
+        if (!piece || !spellId || piece->GetSpellHistory()->HasCooldown(spellId))
             return false;
 
         if (IsCasterCenteredOffensiveChessSpell(spellId) || IsConeOffensiveChessSpell(spellId))
@@ -2148,7 +2153,7 @@ namespace
             uint32 const spellId = piece->m_spells[i];
             std::string rejectReason;
             if (spellId && IsChessSupportSpell(spellId, rejectReason) &&
-                (!requireReady || !piece->HasSpellCooldown(spellId)))
+                (!requireReady || !piece->GetSpellHistory()->HasCooldown(spellId)))
                 return spellId;
         }
 
@@ -2261,7 +2266,7 @@ namespace
                 (maxRange <= 0.0f || evaluation.distance <= maxRange);
             evaluation.abilitiesInRange = evaluation.intendedTargetAttackable ? 1 : 0;
             evaluation.readyAbilitiesInRange = evaluation.intendedTargetAttackable &&
-                !piece->HasSpellCooldown(healSpell) ? 1 : 0;
+                !piece->GetSpellHistory()->HasCooldown(healSpell) ? 1 : 0;
         }
         else
         {
@@ -2272,7 +2277,7 @@ namespace
                     continue;
 
                 ++evaluation.abilitiesInRange;
-                if (!piece->HasSpellCooldown(spellId))
+                if (!piece->GetSpellHistory()->HasCooldown(spellId))
                     ++evaluation.readyAbilitiesInRange;
 
                 if (IsTargetAreaOffensiveChessSpell(spellId))
@@ -2358,7 +2363,8 @@ namespace
     static bool TryFaceChessTarget(Player* bot, Creature* piece, ChessBoardState const& board,
         ChessSquare const& currentSquare, Creature* target, time_t now, std::string const& reason)
     {
-        if (!bot || !piece || !target || !IsChessMoveReady(piece, now, 5) || piece->HasSpellCooldown(SpellChangeFacing))
+        if (!bot || !piece || !target || !IsChessMoveReady(piece, now, 5) ||
+            piece->GetSpellHistory()->HasCooldown(SpellChangeFacing))
             return false;
 
         auto targetSquare = board.pieceSquare.find(target->GetGUID());
@@ -3180,7 +3186,7 @@ bool KarazhanChessMovePieceAction::Execute(Event /*event*/)
             return false;
         }
 
-        if (!moveSpell || piece->HasSpellCooldown(moveSpell))
+        if (!moveSpell || piece->GetSpellHistory()->HasCooldown(moveSpell))
         {
             return false;
         }
@@ -3319,7 +3325,7 @@ bool KarazhanChessMoveOutOfFireAction::Execute(Event /*event*/)
         return false;
     }
 
-    if (!moveSpell || piece->HasSpellCooldown(moveSpell))
+    if (!moveSpell || piece->GetSpellHistory()->HasCooldown(moveSpell))
     {
         return false;
     }
@@ -3544,7 +3550,7 @@ bool KarazhanChessUseAbilityAction::Execute(Event /*event*/)
 
     for (uint32 spellId : spellCandidates)
     {
-        if (!spellId || piece->HasSpellCooldown(spellId))
+        if (!spellId || piece->GetSpellHistory()->HasCooldown(spellId))
             continue;
 
             time_t attackBackoffRemaining = 0;
@@ -3808,7 +3814,7 @@ bool KarazhanChessUseAbilityAction::Execute(Event /*event*/)
         for (uint8 i = 0; i < MAX_CREATURE_SPELLS; ++i)
         {
             uint32 const spellId = piece->m_spells[i];
-            if (!IsChessSelfUtilitySpell(spellId) || piece->HasSpellCooldown(spellId))
+            if (!IsChessSelfUtilitySpell(spellId) || piece->GetSpellHistory()->HasCooldown(spellId))
                 continue;
 
             if (CastChessSpell(piece, piece, spellId))
@@ -3870,7 +3876,7 @@ bool KarazhanChessHealFriendlyAction::Execute(Event event)
     for (uint8 i = 0; i < MAX_CREATURE_SPELLS; ++i)
     {
         uint32 spellId = piece->m_spells[i];
-        if (spellId && !piece->HasSpellCooldown(spellId))
+        if (spellId && !piece->GetSpellHistory()->HasCooldown(spellId))
         {
             std::string rejectReason;
             bool const supportAllowed = IsChessSupportSpell(spellId, rejectReason);
@@ -4008,7 +4014,7 @@ bool KarazhanChessAttackEnemyKingAction::Execute(Event /*event*/)
     for (uint8 i = 0; i < MAX_CREATURE_SPELLS; ++i)
     {
         uint32 spellId = piece->m_spells[i];
-        if (spellId && !piece->HasSpellCooldown(spellId))
+        if (spellId && !piece->GetSpellHistory()->HasCooldown(spellId))
         {
             std::string offensiveRejectReason;
             if (!IsKingAttackOffensiveChessSpell(spellId, offensiveRejectReason))
@@ -4150,7 +4156,7 @@ bool KarazhanChessBlockEnemyPathAction::Execute(Event /*event*/)
     if (!best)
         return false;
 
-    if (!moveSpell || piece->HasSpellCooldown(moveSpell))
+    if (!moveSpell || piece->GetSpellHistory()->HasCooldown(moveSpell))
     {
         return false;
     }

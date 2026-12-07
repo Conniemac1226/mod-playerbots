@@ -3,6 +3,7 @@
 #include "AiObjectContext.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
+#include "SpellHistory.h"
 
 namespace
 {
@@ -601,7 +602,7 @@ bool DejaArcaneBlastInterruptAction::Execute(Event event)
                 break;
         }
         
-        if (interruptSpell && !bot->HasSpellCooldown(interruptSpell))
+        if (interruptSpell && !bot->GetSpellHistory()->HasCooldown(interruptSpell))
         {
             return botAI->CastSpell(interruptSpell, boss);
         }

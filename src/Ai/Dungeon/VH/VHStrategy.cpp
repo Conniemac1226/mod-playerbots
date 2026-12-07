@@ -6,8 +6,6 @@
 
 #include "Ai/Dungeon/DungeonAutoPull.h"
 #include "VHStrategy.h"
-#include "ChooseTargetActions.h"
-#include "MovementActions.h"
 #include "VHMultipliers.h"
 
 void WotlkDungeonVHStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
@@ -15,22 +13,12 @@ void WotlkDungeonVHStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     DungeonAutoPull::AddDefaultPullTrigger(triggers);
 
     // Erekem
-    // This boss has many purgable buffs, purging/dispels could be merged into generic strats though
     triggers.push_back(new TriggerNode("erekem target",
         { NextAction("attack erekem", ACTION_RAID + 1) }));
-
-    // Moragg
-    // TODO: This guy has Optic Link which may require moving, add if needed
 
     // Ichoron
     triggers.push_back(new TriggerNode("ichoron target",
         { NextAction("attack ichor globule", ACTION_RAID + 1) }));
-
-    // Xevozz
-    // TODO: Revisit in heroics, waypoints back and forth on stairs. Need to test with double beacon spawn
-
-    // Lavanthor
-    // Tank & spank
 
     // Zuramat the Obliterator
     triggers.push_back(new TriggerNode("shroud of darkness",
