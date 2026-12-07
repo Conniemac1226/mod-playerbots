@@ -23,10 +23,6 @@ void WotlkDungeonCoSStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     // Not sure if this actually works, I think I've seen him charge melee characters..?
     triggers.push_back(new TriggerNode("epoch ranged",
         { NextAction("epoch stack", ACTION_MOVE + 5) }));
-
-    // Mal'Ganis
-
-    // Infinite Corruptor (Heroic only)
 }
 
 void WotlkDungeonCoSStrategy::InitMultipliers(std::vector<Multiplier*>& multipliers)
