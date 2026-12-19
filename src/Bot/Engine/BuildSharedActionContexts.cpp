@@ -24,12 +24,14 @@
 #include "OutlandWorldBossActionContext.h"
 #include "RSActionContext.h"
 #include "SSCActionContext.h"
+#include "SWPActionContext.h"
 #include "TKActionContext.h"
 #include "TbcDungeonActionContext.h"
 #include "Ai/Dungeon/DungeonAutoPullActionContext.h"
 #include "Ai/Dungeon/UB/UBActionContext.h"
 #include "MgTActionContext.h"
 #include "UldActionContext.h"
+#include "VanillaDungeonActionContext.h"
 #include "VoAActionContext.h"
 #include "WorldPacketActionContext.h"
 #include "WotlkDungeonActionContext.h"
@@ -63,6 +65,7 @@ void AiObjectContext::BuildSharedActionContexts(
     actionContexts.Add(new RaidHyjalActionContext());
     actionContexts.Add(new RaidBlackTempleActionContext());
     actionContexts.Add(new RaidZulAmanActionContext());
+    actionContexts.Add(new RaidSwpActionContext());
     actionContexts.Add(new RaidNaxxActionContext());
     actionContexts.Add(new RaidOsActionContext());
     actionContexts.Add(new RaidEoEActionContext());
@@ -71,6 +74,7 @@ void AiObjectContext::BuildSharedActionContexts(
     actionContexts.Add(new RaidOnyxiaActionContext());
     actionContexts.Add(new RaidIccActionContext());
     actionContexts.Add(new RaidRsActionContext());
+    actionContexts.Add(new VanillaDungeonMaraudonActionContext());
     actionContexts.Add(new TbcDungeonAuchenaiCryptsActionContext());
     actionContexts.Add(new TbcDungeonSethekkHallsActionContext());
     actionContexts.Add(new TbcDungeonMechanarActionContext());

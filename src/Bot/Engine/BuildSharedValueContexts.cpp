@@ -12,10 +12,12 @@
 #include "HyjalValueContext.h"
 #include "KaraValueContext.h"
 #include "MagValueContext.h"
+#include "MaraValueContext.h"
 #include "MechValueContext.h"
 #include "Ai/Dungeon/UB/UBValueContext.h"
 #include "MgTValueContext.h"
 #include "SSCValueContext.h"
+#include "SWPValueContext.h"
 #include "TKValueContext.h"
 #include "ZAValueContext.h"
 #include "ValueContext.h"
@@ -31,8 +33,10 @@ void AiObjectContext::BuildSharedValueContexts(
     valueContexts.Add(new RaidKarazhanValueContext());
     valueContexts.Add(new RaidMagtheridonValueContext());
     valueContexts.Add(new RaidSscValueContext());
+    valueContexts.Add(new RaidSwpValueContext());
     valueContexts.Add(new RaidTempestKeepValueContext());
     valueContexts.Add(new RaidZulAmanValueContext());
+    valueContexts.Add(new VanillaDungeonMaraudonValueContext());
     valueContexts.Add(new TbcDungeonMechValueContext());
     valueContexts.Add(new TbcDungeonMgTValueContext());
     valueContexts.Add(new TbcDungeonUnderbogValueContext());
