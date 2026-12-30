@@ -5,24 +5,234 @@
  */
 
 #include "BattleGroundJoinAction.h"
+
 #include "ArenaTeam.h"
 #include "ArenaTeamMgr.h"
 #include "BattlegroundMgr.h"
 #include "Event.h"
 #include "GameTime.h"
+#include "Group.h"
 #include "GroupMgr.h"
 #include "MapMgr.h"
+#include "Opcodes.h"
 #include "PlayerbotAI.h"
-#include "PlayerbotOperations.h"
+#include "PlayerbotOperation.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "Playerbots.h"
 #include "PositionValue.h"
 #include "RandomPlayerbotFactory.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
 
 namespace
 {
-    constexpr uint32 BG_JOIN_LOGIN_DELAY_MS = 120 * IN_MILLISECONDS;
-}
+constexpr uint32 BG_JOIN_LOGIN_DELAY_MS = 120 * IN_MILLISECONDS;
+constexpr uint32 RATED_ARENA_GATHER_COOLDOWN_MS = 5 * IN_MILLISECONDS;
+
+// Group creation/disband, bot logins, cross-map member teleports, and arena queueing must run on the world thread.
+class ArenaTeamJoinQueueOperation final : public PlayerbotOperation
+{
+public:
+    ArenaTeamJoinQueueOperation(ObjectGuid botGuid, ObjectGuid battlemasterGuid, ArenaType arenaType,
+                                BattlegroundQueueTypeId queueTypeId, uint8 arenaslot)
+        : _botGuid(botGuid),
+          _battlemasterGuid(battlemasterGuid),
+          _arenaType(arenaType),
+          _queueTypeId(queueTypeId),
+          _arenaslot(arenaslot)
+    {
+    }
+
+    bool Execute() override
+    {
+        Player* bot = ObjectAccessor::FindConnectedPlayer(_botGuid);
+        if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || !bot->GetSession() ||
+            bot->GetSession()->IsLoggingOut())
+            return false;
+
+        if (bot->InBattleground() || bot->InBattlegroundQueue() || bot->IsInCombat() || bot->IsDeserter() ||
+            !bot->HasFreeBattlegroundQueueId())
+            return false;
+
+        PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
+        if (!botAI || IsRealPlayer(botAI->GetMaster()))
+            return false;
+
+        if (bot->GetGroup() && !bot->GetGroup()->IsLeader(bot->GetGUID()))
+            return false;
+
+        Unit* unit = ObjectAccessor::GetUnit(*bot, _battlemasterGuid);
+        if (!unit)
+        {
+            botAI->GetAiObjectContext()->GetValue<uint32>("bg type")->Set(0);
+            LOG_DEBUG("playerbots", "Bot {} could not find Battlemaster to join", bot->GetGUID().ToString().c_str());
+            return false;
+        }
+
+        ArenaTeam* arenateam = sArenaTeamMgr->GetArenaTeamByCaptain(bot->GetGUID(), _arenaType);
+        if (!arenateam || arenateam->GetMembersSize() < static_cast<uint32>(_arenaType))
+            return false;
+
+        GuidVector members;
+        GuidVector dropMembers;
+
+        for (ArenaTeam::MemberList::iterator itr = arenateam->GetMembers().begin();
+             itr != arenateam->GetMembers().end(); ++itr)
+        {
+            Player* member = ObjectAccessor::FindConnectedPlayer(itr->Guid);
+            if (!member)
+            {
+                sRandomPlayerbotMgr.AddPlayerBot(itr->Guid, 0);
+                continue;
+            }
+
+            if (!member->IsInWorld() || member->IsBeingTeleported())
+                continue;
+
+            PlayerbotAI* memberBotAI = GET_PLAYERBOT_AI(member);
+            if (!memberBotAI)
+                continue;
+
+            if (member->GetGroup() && memberBotAI->HasGameClientMaster())
+                continue;
+
+            if (!sPlayerbotAIConfig.IsInRandomAccountList(member->GetSession()->GetAccountId()))
+                continue;
+
+            if (member->IsInCombat() || member->GetGUID() == bot->GetGUID() ||
+                member->InBattleground() || member->InBattlegroundQueue())
+                continue;
+
+            if (!RandomPlayerbotFactory::SameArenaBracket(member->GetLevel(), bot->GetLevel()))
+            {
+                dropMembers.push_back(member->GetGUID());
+                continue;
+            }
+
+            members.push_back(member->GetGUID());
+        }
+
+        for (ObjectGuid const& dropGuid : dropMembers)
+        {
+            Player* dropPlayer = ObjectAccessor::FindPlayer(dropGuid);
+            if (!dropPlayer || !arenateam->IsMember(dropGuid))
+                continue;
+
+            arenateam->DelMember(dropGuid, true);
+            RandomPlayerbotFactory::AssignBotToArenaTeam(dropPlayer);
+        }
+
+        if (members.empty() || members.size() < static_cast<size_t>(_arenaType - 1))
+        {
+            LOG_INFO("playerbots", "Team #{} <{}> has not enough members for match", arenateam->GetId(),
+                     arenateam->GetName().c_str());
+            return false;
+        }
+
+        if (bot->GetGroup())
+            bot->GetGroup()->Disband(true);
+
+        Group* group = new Group();
+        if (!group->Create(bot))
+        {
+            delete group;
+            LOG_INFO("playerbots", "Team #{} <{}>: Can't create group for arena queue", arenateam->GetId(),
+                     arenateam->GetName().c_str());
+            return false;
+        }
+
+        sGroupMgr->AddGroup(group);
+
+        LOG_INFO("playerbots", "Bot {} <{}>: Leader of <{}>", bot->GetGUID().ToString().c_str(), bot->GetName(),
+                 arenateam->GetName());
+
+        for (ObjectGuid const& memberGuid : members)
+        {
+            if (group->GetMembersCount() >= static_cast<uint32>(_arenaType))
+                break;
+
+            Player* member = ObjectAccessor::FindConnectedPlayer(memberGuid);
+            if (!member || !member->IsInWorld() || member->IsBeingTeleported())
+                continue;
+
+            if (member->GetGroup())
+                member->GetGroup()->RemoveMember(member->GetGUID());
+
+            if (!group->AddMember(member))
+                continue;
+
+            PlayerbotAI* memberBotAI = GET_PLAYERBOT_AI(member);
+            if (!memberBotAI)
+                continue;
+
+            memberBotAI->Reset();
+            member->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
+            member->TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), 0);
+
+            LOG_INFO("playerbots", "Bot {} <{}>: Member of <{}>", member->GetGUID().ToString().c_str(),
+                     member->GetName().c_str(), arenateam->GetName().c_str());
+        }
+
+        if (group->GetMembersCount() < static_cast<uint32>(_arenaType))
+        {
+            LOG_INFO("playerbots", "Team #{} <{}> Group is not ready for match (not enough members)",
+                     arenateam->GetId(), arenateam->GetName().c_str());
+            group->Disband();
+            return false;
+        }
+
+        LOG_INFO("playerbots", "Team #{} <{}> Group is ready for match", arenateam->GetId(),
+                 arenateam->GetName().c_str());
+
+        char const* bgTypeName = "Arena";
+        switch (_arenaType)
+        {
+            case ARENA_TYPE_2v2:
+                bgTypeName = "2v2";
+                break;
+            case ARENA_TYPE_3v3:
+                bgTypeName = "3v3";
+                break;
+            case ARENA_TYPE_5v5:
+                bgTypeName = "5v5";
+                break;
+            default:
+                break;
+        }
+
+        LOG_INFO("playerbots", "Bot {} {}:{} <{}> queued {} Rated Arena", bot->GetGUID().ToString().c_str(),
+                 bot->GetTeamId() == TEAM_ALLIANCE ? "A" : "H", bot->GetLevel(), bot->GetName().c_str(),
+                 bgTypeName);
+
+        botAI->GetAiObjectContext()->GetValue<uint32>("bg type")->Set(0);
+        botAI->GetAiObjectContext()->GetValue<uint32>("arena type")->Set(0);
+
+        WorldPacket* packet = new WorldPacket(CMSG_BATTLEMASTER_JOIN_ARENA, 20);
+        *packet << unit->GetGUID() << _arenaslot << uint8(1) << uint8(1);
+        bot->GetSession()->QueuePacket(packet);
+        return true;
+    }
+
+    ObjectGuid GetBotGuid() const override { return _botGuid; }
+
+    uint32 GetPriority() const override { return 60; }
+
+    std::string GetName() const override { return "ArenaTeamJoinQueue"; }
+
+    bool IsValid() const override
+    {
+        Player* bot = ObjectAccessor::FindConnectedPlayer(_botGuid);
+        return bot && bot->IsInWorld() && !bot->InBattleground() && !bot->InBattlegroundQueueForBattlegroundQueueType(_queueTypeId);
+    }
+
+private:
+    ObjectGuid _botGuid;
+    ObjectGuid _battlemasterGuid;
+    ArenaType _arenaType;
+    BattlegroundQueueTypeId _queueTypeId;
+    uint8 _arenaslot;
+};
+}  // namespace
 
 bool BGJoinAction::Execute(Event /*event*/)
 {
@@ -51,8 +261,8 @@ bool BGJoinAction::Execute(Event /*event*/)
             if (i != ratedList.end())
                 isRated = true;
 
-            if (isRated && !gatherArenaTeam(type))
-                return false;
+            if (isRated)
+                return QueueRatedArenaJoin(queueTypeId, type);
 
             botAI->GetAiObjectContext()->GetValue<uint32>("arena type")->Set(isRated);
         }
@@ -66,145 +276,54 @@ bool BGJoinAction::Execute(Event /*event*/)
     return JoinQueue(queueType);
 }
 
-bool BGJoinAction::gatherArenaTeam(ArenaType type)
+bool BGJoinAction::HasPendingRatedGather() const
 {
+    return _hasRatedGatherAttempt &&
+           getMSTimeDiff(_lastRatedGatherAttemptMs, GameTime::GetGameTimeMS().count()) < RATED_ARENA_GATHER_COOLDOWN_MS;
+}
+
+bool BGJoinAction::QueueRatedArenaJoin(BattlegroundQueueTypeId queueTypeId, ArenaType type)
+{
+    if (HasPendingRatedGather())
+        return false;
+
     ArenaTeam* arenateam = sArenaTeamMgr->GetArenaTeamByCaptain(bot->GetGUID(), type);
-
-    if (!arenateam)
+    if (!arenateam || arenateam->GetMembersSize() < static_cast<uint32>(type))
         return false;
 
-    if (arenateam->GetMembersSize() < ((uint32)arenateam->GetType()))
-        return false;
-
-    GuidVector members;
-
-    // search for arena team members and make them online
-    for (ArenaTeam::MemberList::iterator itr = arenateam->GetMembers().begin(); itr != arenateam->GetMembers().end();
-         ++itr)
+    BattlegroundTypeId bgTypeId = BattlegroundMgr::BGTemplateId(queueTypeId);
+    Unit* unit = botAI->GetUnit(sRandomPlayerbotMgr.GetBattleMasterGUID(bot, bgTypeId));
+    if (!unit)
     {
-        bool offline = false;
-        Player* member = ObjectAccessor::FindConnectedPlayer(itr->Guid);
-        if (!member)
-        {
-            offline = true;
-        }
-        // if (!member && !sObjectMgr->GetPlayerAccountIdByGUID(itr->guid))
-        //     continue;
-
-        if (offline)
-            sRandomPlayerbotMgr.AddPlayerBot(itr->Guid, 0);
-
-        if (member)
-        {
-            PlayerbotAI* memberBotAI = GET_PLAYERBOT_AI(member);
-            if (!memberBotAI)
-                continue;
-
-            if (member->GetGroup() && memberBotAI->HasGameClientMaster())
-                continue;
-
-            if (!sPlayerbotAIConfig.IsInRandomAccountList(member->GetSession()->GetAccountId()))
-                continue;
-
-            if (member->IsInCombat())
-                continue;
-
-            if (member->GetGUID() == bot->GetGUID())
-                continue;
-
-            if (member->InBattleground())
-                continue;
-
-            if (member->InBattlegroundQueue())
-                continue;
-
-            // a member outside the captain's bracket keeps the team from queuing: it leaves the team (world thread)
-            if (!RandomPlayerbotFactory::SameArenaBracket(member->GetLevel(), bot->GetLevel()))
-            {
-                PlayerbotWorldThreadProcessor::instance().QueueOperation(
-                    std::make_unique<ArenaTeamDropMemberOperation>(arenateam->GetId(), member->GetGUID()));
-                continue;
-            }
-
-            if (member->GetGroup())
-                member->GetGroup()->RemoveMember(member->GetGUID());
-
-            memberBotAI->Reset();
-        }
-
-        if (member)
-            members.push_back(member->GetGUID());
-    }
-
-    if (!members.size() || (int)members.size() < (int)(arenateam->GetType() - 1))
-    {
-        LOG_INFO("playerbots", "Team #{} <{}> has not enough members for match", arenateam->GetId(),
-                 arenateam->GetName().c_str());
+        botAI->GetAiObjectContext()->GetValue<uint32>("bg type")->Set(0);
+        LOG_DEBUG("playerbots", "Bot {} could not find Battlemaster to join", bot->GetGUID().ToString().c_str());
         return false;
     }
 
-    Group* group = new Group();
-
-    // disband leaders group
-    if (bot->GetGroup())
-        bot->GetGroup()->Disband(true);
-
-    if (!group->Create(bot))
+    uint8 arenaslot = 0;
+    switch (type)
     {
-        LOG_INFO("playerbots", "Team #{} <{}>: Can't create group for arena queue", arenateam->GetId(),
-                 arenateam->GetName());
-        return false;
-    }
-    else
-        sGroupMgr->AddGroup(group);
-
-    LOG_INFO("playerbots", "Bot {} <{}>: Leader of <{}>", bot->GetGUID().ToString().c_str(), bot->GetName(),
-             arenateam->GetName());
-
-    for (auto i = begin(members); i != end(members); ++i)
-    {
-        if (*i == bot->GetGUID())
-            continue;
-
-        // if (count >= (int)arenateam->GetType())
-        // break;
-
-        if (group->GetMembersCount() >= (uint32)arenateam->GetType())
+        case ARENA_TYPE_2v2:
+            arenaslot = 0;
             break;
-
-        Player* member = ObjectAccessor::FindConnectedPlayer(*i);
-        if (!member)
-            continue;
-
-        if (!group->AddMember(member))
-            continue;
-
-        PlayerbotAI* memberBotAI = GET_PLAYERBOT_AI(member);
-        if (!memberBotAI)
-            continue;
-
-        memberBotAI->Reset();
-        member->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-        member->TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), 0);
-
-        LOG_INFO("playerbots", "Bot {} <{}>: Member of <{}>", member->GetGUID().ToString().c_str(),
-                 member->GetName().c_str(), arenateam->GetName().c_str());
+        case ARENA_TYPE_3v3:
+            arenaslot = 1;
+            break;
+        case ARENA_TYPE_5v5:
+            arenaslot = 2;
+            break;
+        default:
+            return false;
     }
 
-    if (group && group->GetMembersCount() >= (uint32)arenateam->GetType())
-    {
-        LOG_INFO("playerbots", "Team #{} <{}> Group is ready for match", arenateam->GetId(),
-                 arenateam->GetName().c_str());
-        return true;
-    }
-    else
-    {
-        LOG_INFO("playerbots", "Team #{} <{}> Group is not ready for match (not enough members)", arenateam->GetId(),
-                 arenateam->GetName().c_str());
-        group->Disband();
-    }
+    auto op = std::make_unique<ArenaTeamJoinQueueOperation>(bot->GetGUID(), unit->GetGUID(), type, queueTypeId,
+                                                            arenaslot);
+    if (!PlayerbotWorldThreadProcessor::instance().QueueOperation(std::move(op)))
+        return false;
 
-    return false;
+    _hasRatedGatherAttempt = true;
+    _lastRatedGatherAttemptMs = GameTime::GetGameTimeMS().count();
+    return true;
 }
 
 bool BGJoinAction::canJoinBg(BattlegroundQueueTypeId queueTypeId, BattlegroundBracketId bracketId)
@@ -271,7 +390,7 @@ bool BGJoinAction::shouldJoinBg(BattlegroundQueueTypeId queueTypeId, Battlegroun
 
         if (isRated)
         {
-            if (sArenaTeamMgr->GetArenaTeamByCaptain(bot->GetGUID(), type))
+            if (!HasPendingRatedGather() && sArenaTeamMgr->GetArenaTeamByCaptain(bot->GetGUID(), type))
             {
                 sRandomPlayerbotMgr.BattlegroundData[queueTypeId][bracketId].ratedArenaBotCount += TeamSize;
                 ratedList.push_back(queueTypeId);
@@ -602,7 +721,7 @@ bool FreeBGJoinAction::shouldJoinBg(BattlegroundQueueTypeId queueTypeId, Battleg
 
         if (isRated)
         {
-            if (sArenaTeamMgr->GetArenaTeamByCaptain(bot->GetGUID(), type))
+            if (!HasPendingRatedGather() && sArenaTeamMgr->GetArenaTeamByCaptain(bot->GetGUID(), type))
             {
                 sRandomPlayerbotMgr.BattlegroundData[queueTypeId][bracketId].ratedArenaBotCount += TeamSize;
                 ratedList.push_back(queueTypeId);

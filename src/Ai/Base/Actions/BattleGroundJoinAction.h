@@ -27,12 +27,17 @@ public:
     bool canJoinBg(BattlegroundQueueTypeId queueTypeId, BattlegroundBracketId bracketId);
     virtual bool shouldJoinBg(BattlegroundQueueTypeId queueTypeId, BattlegroundBracketId bracketId);
     bool Execute(Event event) override;
-    virtual bool gatherArenaTeam(ArenaType type);
 
 protected:
+    bool HasPendingRatedGather() const;
+    bool QueueRatedArenaJoin(BattlegroundQueueTypeId queueTypeId, ArenaType type);
     bool JoinQueue(uint32 type);
     std::vector<uint32> bgList;
     std::vector<uint32> ratedList;
+
+private:
+    bool _hasRatedGatherAttempt = false;
+    uint32 _lastRatedGatherAttemptMs = 0;
 };
 
 class FreeBGJoinAction : public BGJoinAction
