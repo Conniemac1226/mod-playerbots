@@ -237,10 +237,11 @@ std::string PlayerbotTextMgr::GetBotText(ChatReplyType replyType, std::string na
 
 bool PlayerbotTextMgr::rollTextChance(std::string name)
 {
-    if (!botTextChance[name])
+    auto const found = botTextChance.find(name);
+    if (found == botTextChance.end() || !found->second)
         return true;
 
-    return urand(0, 100) < botTextChance[name];
+    return urand(0, 100) < found->second;
 }
 
 bool PlayerbotTextMgr::GetBotText(std::string name, std::string& text)
